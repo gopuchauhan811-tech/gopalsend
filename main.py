@@ -5,11 +5,16 @@ from kivy.uix.button import Button
 from kivy.uix.label import Label
 from kivy.uix.textinput import TextInput
 from kivy.uix.progressbar import ProgressBar
+from kivy.uix.popup import Popup
 from kivy.clock import Clock
 
 PORT = 5000
-VERSION = "0.6"
+VERSION = "0.7"
 REPO = "gopuchauhan811-tech/gopalsend"
+
+
+def mb(n):
+    return "%.1f MB" % (n / 1048576.0)
 
 
 def save_dir():
@@ -29,25 +34,23 @@ class GopalSend(App):
 
     def build(self):
         self.update_url = None
+        self.update_size = 0
+        self.latest = ""
+        self.popup = None
+        self.cancel = False
         box = BoxLayout(orientation="vertical", padding=20, spacing=12)
-        self.bar_label = Label(text="", size_hint_y=None, height=0)
-        self.bar = ProgressBar(max=100, value=0, size_hint_y=None, height=0)
         self.status = Label(text="Gopal Send v" + VERSION, font_size=22)
         self.ip = TextInput(hint_text="Receiver IP", multiline=False,
                             size_hint_y=None, height=100)
         self.path = TextInput(hint_text="Full path of file to send",
                               multiline=False, size_hint_y=None, height=100)
-        self.btn_update = Button(text="Update now", size_hint_y=None, height=0,
-                                 opacity=0, disabled=True)
-        self.btn_update.bind(on_press=self.do_update)
         send = Button(text="Send", size_hint_y=None, height=120)
         recv = Button(text="Receive", size_hint_y=None, height=120)
         chk = Button(text="Check for updates", size_hint_y=None, height=120)
         send.bind(on_press=lambda x: self.run(self.send_file))
         recv.bind(on_press=lambda x: self.run(self.receive_file))
         chk.bind(on_press=lambda x: self.run(lambda: self.check_update(True)))
-        for w in (self.bar_label, self.bar, self.btn_update, self.status,
-                  self.ip, self.path, send, recv, chk):
+        for w in (self.status, self.ip, self.path, send, recv, chk):
             box.add_widget(w)
         return box
 
@@ -79,16 +82,7 @@ class GopalSend(App):
     def say(self, text):
         self.ui(lambda: setattr(self.status, "text", text))
 
-    def show_update(self, text):
-        def f():
-            self.bar_label.height = 50
-            self.bar_label.text = text
-            self.bar.height = 30
-            self.bar.value = 100
-            self.btn_update.height = 110
-            self.btn_update.opacity = 1
-            self.btn_update.disabled = False
-        self.ui(f)
+    # ---------- update flow ----------
 
     def check_update(self, manual):
         try:
@@ -102,20 +96,123 @@ class GopalSend(App):
                 return
             apk = next(a for a in data["assets"] if a["name"].endswith(".apk"))
             self.update_url = apk["browser_download_url"]
-            self.show_update("Update v%s available" % latest)
+            self.update_size = apk.get("size", 0)
+            self.latest = latest
+            self.ui(self.show_update_popup)
         except Exception as e:
             if manual:
                 self.say("Update check failed: %s" % e)
 
-    def do_update(self, *a):
+    def show_update_popup(self):
+        if self.popup:
+            return
+        content = BoxLayout(orientation="vertical", padding=16, spacing=12)
+        self.pop_label = Label(
+            text="New update detected\nv%s  ->  v%s" % (VERSION, self.latest),
+            font_size=20, halign="center")
+        self.pop_bar = ProgressBar(max=100, value=0, size_hint_y=None, height=0)
+        row = BoxLayout(size_hint_y=None, height=110, spacing=12)
+        self.btn_later = Button(text="Later")
+        self.btn_go = Button(text="Update")
+        self.btn_later.bind(on_press=self.on_later)
+        self.btn_go.bind(on_press=self.on_update_tap)
+        row.add_widget(self.btn_later)
+        row.add_widget(self.btn_go)
+        content.add_widget(self.pop_label)
+        content.add_widget(self.pop_bar)
+        content.add_widget(row)
+        self.popup = Popup(title="Update available", content=content,
+                           size_hint=(0.92, 0.5), auto_dismiss=False)
+        self.popup.open()
+
+    def close_popup(self):
+        if self.popup:
+            self.popup.dismiss()
+            self.popup = None
+
+    def on_later(self, *a):
+        self.cancel = True
+        self.close_popup()
+
+    def on_update_tap(self, *a):
+        self.btn_go.disabled = True
+        self.btn_go.opacity = 0
+        self.btn_later.text = "Cancel"
+        self.pop_bar.height = 30
+        self.pop_label.text = "Starting download..."
+        self.run(self.download_update)
+
+    def progress(self, got, total):
+        pct = got * 100 // total if total else 0
+        left = max(total - got, 0)
+        text = "%d%% done\n%s of %s downloaded\n%s remaining" % (
+            pct, mb(got), mb(total), mb(left))
+
+        def f():
+            if self.popup:
+                self.pop_bar.value = pct
+                self.pop_label.text = text
+        self.ui(f)
+
+    def download_update(self):
+        self.cancel = False
+        dest = os.path.join(os.path.dirname(save_dir()), "update.apk")
+        req = urllib.request.Request(self.update_url,
+                                     headers={"User-Agent": "GopalSend"})
+        last = -1
+        with urllib.request.urlopen(req, timeout=20) as r, open(dest, "wb") as f:
+            total = int(r.headers.get("Content-Length") or self.update_size or 0)
+            got = 0
+            while not self.cancel:
+                d = r.read(65536)
+                if not d:
+                    break
+                f.write(d)
+                got += len(d)
+                pct = got * 100 // total if total else 0
+                if pct != last:
+                    last = pct
+                    self.progress(got, total)
+        if self.cancel:
+            try:
+                os.remove(dest)
+            except Exception:
+                pass
+            return
+        self.ui(lambda: setattr(self.pop_label, "text",
+                                "Download complete.\nTap Install on the next screen."))
+        self.install_apk(dest)
+        self.ui(self.close_popup)
+
+    def install_apk(self, path):
         try:
             from jnius import autoclass
+            StrictMode = autoclass("android.os.StrictMode")
+            VmBuilder = autoclass("android.os.StrictMode$VmPolicy$Builder")
+            StrictMode.setVmPolicy(VmBuilder().build())
             Intent = autoclass("android.content.Intent")
             Uri = autoclass("android.net.Uri")
+            File = autoclass("java.io.File")
             ctx = autoclass("org.kivy.android.PythonActivity").mActivity
-            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(self.update_url)))
+            intent = Intent(Intent.ACTION_VIEW)
+            intent.setDataAndType(Uri.fromFile(File(path)),
+                                  "application/vnd.android.package-archive")
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            ctx.startActivity(intent)
         except Exception as e:
-            self.say("Update error: %s" % e)
+            self.say("Install error: %s. Opening browser..." % e)
+            try:
+                from jnius import autoclass
+                Intent = autoclass("android.content.Intent")
+                Uri = autoclass("android.net.Uri")
+                ctx = autoclass("org.kivy.android.PythonActivity").mActivity
+                ctx.startActivity(Intent(Intent.ACTION_VIEW,
+                                         Uri.parse(self.update_url)))
+            except Exception:
+                pass
+
+    # ---------- transfer ----------
 
     def send_file(self):
         path = self.path.text.strip()
