@@ -31,6 +31,7 @@ jobs:
           mv $SDK/cmdline-tools/cmdline-tools $SDK/cmdline-tools/latest
           yes | $SDK/cmdline-tools/latest/bin/sdkmanager --sdk_root=$SDK --licenses > /dev/null || true
           $SDK/cmdline-tools/latest/bin/sdkmanager --sdk_root=$SDK "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          ln -s $SDK/cmdline-tools/latest $SDK/tools
       - name: Build APK
         run: buildozer -v android debug
       - name: Upload APK
