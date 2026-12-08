@@ -266,4 +266,21 @@ class GopalSend(App):
         self.say("Saved: " + dest)
 
 
-GopalSend().run()
+try:
+    GopalSend().run()
+except Exception:
+    import traceback
+    tb = traceback.format_exc()
+    from kivy.uix.scrollview import ScrollView
+
+    class Crash(App):
+        def build(self):
+            sv = ScrollView()
+            lb = Label(text=tb, size_hint_y=None, font_size='11sp',
+                       halign='left', valign='top')
+            lb.bind(width=lambda *a: setattr(lb, 'text_size', (lb.width - 20, None)))
+            lb.bind(texture_size=lambda *a: setattr(lb, 'height', lb.texture_size[1]))
+            sv.add_widget(lb)
+            return sv
+
+    Crash().run()
