@@ -47,14 +47,14 @@ class GopalSend(App):
         send = Button(text="Send", size_hint_y=None, height=120)
         recv = Button(text="Receive", size_hint_y=None, height=120)
         chk = Button(text="Check for updates", size_hint_y=None, height=120)
-        send.bind(on_press=lambda x: self.run(self.send_file))
-        recv.bind(on_press=lambda x: self.run(self.receive_file))
-        chk.bind(on_press=lambda x: self.run(lambda: self.check_update(True)))
+        send.bind(on_press=lambda x: self.bg(self.send_file))
+        recv.bind(on_press=lambda x: self.bg(self.receive_file))
+        chk.bind(on_press=lambda x: self.bg(lambda: self.check_update(True)))
         for w in (self.status, self.ip, self.path, send, recv, chk):
             box.add_widget(w)
         return box
 
-    def run(self, fn):
+    def bg(self, fn):
         threading.Thread(target=self.safe(fn), daemon=True).start()
 
     def safe(self, fn):
@@ -74,7 +74,7 @@ class GopalSend(App):
                                  "android.permission.READ_EXTERNAL_STORAGE"])
         except Exception:
             pass
-        self.run(lambda: self.check_update(False))
+        self.bg(lambda: self.check_update(False))
 
     def ui(self, fn):
         Clock.schedule_once(lambda dt: fn())
@@ -140,7 +140,7 @@ class GopalSend(App):
         self.btn_later.text = "Cancel"
         self.pop_bar.height = 30
         self.pop_label.text = "Starting download..."
-        self.run(self.download_update)
+        self.bg(self.download_update)
 
     def progress(self, got, total):
         pct = got * 100 // total if total else 0
