@@ -32,6 +32,16 @@ jobs:
           yes | $SDK/cmdline-tools/latest/bin/sdkmanager --sdk_root=$SDK --licenses > /dev/null || true
           $SDK/cmdline-tools/latest/bin/sdkmanager --sdk_root=$SDK "platform-tools" "platforms;android-34" "build-tools;34.0.0"
           ln -s $SDK/cmdline-tools/latest $SDK/tools
+      # Same signing key on every build, otherwise Android refuses
+      # to install a new APK over the old one (in-app update fails).
+      - name: Keep signing key stable
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v1
+      - name: Read app version
+        id: ver
+        run: echo "v=$(grep -E '^version *=' buildozer.spec | head -1 | sed 's/.*= *//' | tr -d ' \r')" >> $GITHUB_OUTPUT
       - name: Build APK
         run: buildozer -v android debug
       - name: Upload APK
@@ -39,8 +49,12 @@ jobs:
         with:
           name: gopalsend-apk
           path: bin/*.apk
-      - name: Attach APK to release
-        if: startsWith(github.ref, 'refs/tags/v')
+      # Every successful build is published as a release, so the app's
+      # "Check for updates" button can find it.
+      - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v{0}', steps.ver.outputs.v) }}
+          target_commitish: ${{ github.sha }}
+          name: Gopal Send ${{ steps.ver.outputs.v }}
           files: bin/*.apk
